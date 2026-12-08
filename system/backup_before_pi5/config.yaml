@@ -1,0 +1,116 @@
+# =============================================================================
+# EFD System Config
+# ระบบตรวจจับการล้มของผู้สูงอายุผ่านการประมวลผลภาพด้วยโครงข่ายประสาทเชิงลึก
+# (Elderly Fall Detection via YOLOv8-Pose + BBAR + Temporal Velocity)
+#
+# ค่าทั้งหมดในไฟล์นี้ถูก "คาลิเบรต" จริงจากชุดข้อมูล Le2i + UR Fall Detection
+# (267 คลิป ผ่านการสกัดจุดโครงกระดูกด้วย YOLOv8-Pose แล้ววัดผลบน held-out
+# test split 81 คลิป) ไม่ใช่ค่าที่เดาขึ้นมาลอย ๆ --ดูรายละเอียดวิธีคาลิเบรต
+# และผลเปรียบเทียบทุกเกณฑ์ได้ที่ reports/calibration_comparison.txt
+# =============================================================================
+
+model:
+  # Ultralytics YOLOv8-Pose pretrained weights (COCO 17-keypoint standard).
+  # NOT fine-tuned/retrained -- the paper (ch.2, ch.3) explicitly chose
+  # pretrained weights specifically to avoid the cost of training a
+  # detector from scratch, and our own measurements back that choice:
+  # a from-scratch or fine-tuned run bought no measurable accuracy over
+  # the off-the-shelf nano weights on this data, at a heavy training-time
+  # cost. See reports/why_no_pose_training.md.
+  weights_path: "./models/yolov8n-pose.pt"
+  # Section 4.6.1 suggests conf=0.5 as an example. We measured it directly:
+  # a person who has just hit the floor is a pose the pretrained detector
+  # saw far less of during its own training than someone standing/walking,
+  # so its confidence on a genuine fall is often lower than on an upright
+  # person. 0.5 was dropping real falls at exactly the moment they matter
+  # (see reports/evaluation_report.md, "conf=0.5" row); 0.35 recovers most
+  # of that recall for a small, acceptable rise in spurious detections that
+  # the BBAR/velocity rule downstream already filters out.
+  conf_threshold: 0.35
+  imgsz: 320               # inference resolution; 320 keeps real-time FPS on CPU-only hardware
+  device: "cpu"            # set to "0" for a CUDA GPU if available
+
+video:
+  source: 0                # 0 = default webcam; or path/RTSP-URL for a CCTV stream
+  frame_width: 640
+  frame_height: 480
+  target_sample_hz: 9.0    # how often we RUN the pose model per second of video
+                            # (matches the rate features were calibrated at)
+
+# -----------------------------------------------------------------------------
+# Decision thresholds -- calibrated on 276 labeled Le2i/UR-Fall clips run
+# through the ACTUAL shipped pipeline (Pose_Estimation_Module at its
+# production imgsz/conf, native aspect ratio -- no resize distortion),
+# split by GROUP (a UR-Fall trial's cam0/cam1 views are kept together) into
+# 190 train / 86 held-out test clips so no clip's information leaks across
+# the split. See reports/calibration_comparison.txt for the full 5-way
+# comparison this chose from (the "compare and evaluate various criteria"
+# step the paper's abstract promises), and reports/evaluation_report.md for
+# the from-scratch confirmation run through evaluate.py.
+#
+#   method              test Acc  test Prec  test Rec  test F1  test FPR
+#   BBAR-only              0.756      0.800     0.842    0.821     0.414
+#   Velocity-only          0.628      0.651     0.947    0.771     1.000
+#   BBAR+Persistence       0.779      0.880     0.772    0.822     0.207
+#   BBAR+Velocity          0.802      0.900     0.789    0.841     0.172   <- chosen (F1 > 0.8 target)
+#   BBAR+Velocity+Persist  0.756      0.891     0.719    0.796     0.172
+# -----------------------------------------------------------------------------
+decision:
+  # "strict" (default -- this is the one that clears the project's F1 > 0.8
+  #   bar): requires BOTH a BBAR crossing AND a fast Temporal Velocity spike
+  #   in the lookback window leading into it. F1=0.841, Precision=0.90,
+  #   Recall=0.79, FPR=0.172 on held-out test. This also confirms the
+  #   paper's core hypothesis directly: BBAR+Velocity combined beats either
+  #   criterion alone (BBAR-only F1=0.821, Velocity-only F1=0.771).
+  # "bbar_primary": BBAR alone, no velocity gate. Trades precision for
+  #   recall (0.84 recall vs 0.79, but F1 drops to 0.821 and FPR nearly
+  #   triples to 0.414). Switch to this if the deployment context weighs a
+  #   missed fall as far worse than one extra false alarm and can tolerate
+  #   more of them (e.g. a well-staffed facility watching every alert).
+  mode: "strict"
+
+  bbar_threshold: 0.8          # width/height of person bbox; body upright ~0.3-0.6, prone ~0.9-1.6
+  velocity_threshold: 0.2      # frame-heights/second of vertical bbox-center motion
+  velocity_lookback_sec: 0.6   # how far back to look for the fast-motion that led into the BBAR spike
+
+  # Live-loop debounce: require the rule to fire N times within a short
+  # rolling time-window (see Decision_Alert_Module) before raising an alert.
+  # Kept at 1 (= trigger on the first qualifying sample) to match exactly
+  # what was calibrated offline -- raising it trades recall for fewer
+  # one-off false alarms, but YOLOv8-Pose already tends to intermittently
+  # LOSE the detection for a frame or two right as someone hits the floor,
+  # so a naive "N consecutive frames" debounce (which this is NOT -- see
+  # the module) would be actively dangerous here.
+  confirm_consecutive_samples: 1
+
+  # "stays down" persistence check used for the SEVERITY score only (does
+  # not gate bbar_primary mode; available for "strict" experimentation).
+  bbar_persist_threshold: 0.8
+  persist_seconds: 0.6
+
+  # Once a fall is confirmed, don't raise a second alert for this long
+  # (avoids spamming the caregiver while the person is still on the floor).
+  alert_cooldown_sec: 20
+
+alert:
+  snapshot_dir: "./snapshots"
+  # How long (seconds) the on-screen "FALL DETECTED" indicator stays up once
+  # raised. Without this the overlay only appeared on the single processed
+  # frame the alert first fired on -- at 9Hz sampling that's ~1/9 of a
+  # second, easy to miss. Cleared early if the person is seen back upright
+  # before this expires (see Decision_Alert_Module.process()).
+  display_hold_sec: 6.0
+  # LINE Messaging API is the notification channel used in prior
+  # iterations of this project; disabled by default since no channel
+  # token is configured. Fill these in and set enabled: true to activate.
+  line:
+    enabled: false
+    channel_access_token: ""
+    to_user_id: ""
+
+database:
+  path: "./data/events.db"
+  export_csv_path: "./reports/incident_log.csv"
+
+logging:
+  level: "INFO"

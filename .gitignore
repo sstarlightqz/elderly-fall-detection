@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+
+# Datasets and videos (too large for git)
+*.zip
+dataset_vedio/
+*.mp4
+*.avi
+*.mov
+
+# Model weights and exported models (download or retrain instead)
+*.pt
+*.pth
+*.onnx
+*.engine
+*.joblib
+*_openvino_model/
+
+# Runtime outputs
+system/data/
+system/snapshots/
+*.db
+*.log
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
