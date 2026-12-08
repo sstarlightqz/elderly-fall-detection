@@ -1,5 +1,7 @@
 # Elderly Fall Detection (EFD) -- ระบบตรวจจับการล้มของผู้สูงอายุ
 
+School project in subject IoT And AI (S32263) in topic healthcare and emergency prevention of elderly.
+
 This completes the project described in `Elderly_Fall_DetectionComplete.docx`:
 a wearable-free fall detection system using YOLOv8-Pose keypoint extraction,
 Bounding Box Aspect Ratio (BBAR), and Temporal Velocity, evaluated against
