@@ -1,4 +1,4 @@
-# Elderly Fall Detection (EFD) -- ระบบตรวจจับการล้มของผู้สูงอายุ
+# Elderly Fall Detection (EFD)
 
 School project in subject IoT And AI (S32263) in topic healthcare and emergency prevention of elderly.
 
